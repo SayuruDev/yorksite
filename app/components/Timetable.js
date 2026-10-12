@@ -20,7 +20,9 @@ function migrateBlocked(keys) {
   });
 }
 
-export default function Timetable() {
+// onChange({ classes, blocked }) is called whenever the schedule changes, so other parts of the
+// page (the electives list) can check courses against it.
+export default function Timetable({ onChange }) {
   const [classes, setClasses] = useState([]);
   const [blocked, setBlocked] = useState([]);
   const [showWeekend, setShowWeekend] = useState(false);
@@ -48,6 +50,10 @@ export default function Timetable() {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({ classes, blocked, showWeekend }));
     } catch {}
   }, [classes, blocked, showWeekend, loaded]);
+
+  useEffect(() => {
+    if (loaded) onChange?.({ classes, blocked });
+  }, [classes, blocked, loaded, onChange]);
 
   useEffect(() => {
     const stop = () => (drag.current = null);

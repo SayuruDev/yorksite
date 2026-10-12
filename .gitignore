@@ -39,3 +39,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# saved course timetable pages (big; public/courses.json is built from them)
+/course-pages/

@@ -3,7 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "courses": "node --no-warnings scripts/build-courses.mjs",
+    "predev": "npm run courses",
     "dev": "next dev",
+    "prebuild": "npm run courses",
     "build": "next build",
     "start": "next start"
   },
