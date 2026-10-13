@@ -188,10 +188,10 @@ export default function Timetable({ onChange }) {
 
   return (
     <div className="flex flex-col gap-6">
-      <section className="flex flex-col gap-3 rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-950">
+      <section className="flex flex-col gap-3 rounded-2xl border border-zinc-200/80 bg-white/80 p-4 shadow-sm backdrop-blur dark:border-zinc-800 dark:bg-zinc-900/70">
         <div className="flex flex-wrap items-center gap-3">
           <label
-            className={`rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300 ${
+            className={`btn-primary rounded-lg px-4 py-2 text-sm font-semibold ${
               uploading !== null ? "pointer-events-none opacity-60" : "cursor-pointer"
             }`}
           >
@@ -266,13 +266,13 @@ export default function Timetable({ onChange }) {
 
       <div className="flex flex-wrap items-center gap-4 text-sm text-zinc-600 dark:text-zinc-400">
         <span className="flex items-center gap-2">
-          <span className="inline-block h-4 w-4 rounded bg-zinc-400 dark:bg-zinc-600" /> Class
+          <span className="inline-block h-4 w-4 rounded border-l-4 border-sky-400 bg-blue-900" /> Class
         </span>
         <span className="flex items-center gap-2">
           <span className="blocked-cell inline-block h-4 w-4 rounded" /> Blocked by you
         </span>
         <span className="flex items-center gap-2">
-          <span className="inline-block h-4 w-4 rounded border border-zinc-300 bg-white dark:border-zinc-700 dark:bg-zinc-950" /> Free
+          <span className="inline-block h-4 w-4 rounded border border-zinc-300 bg-white dark:border-zinc-700 dark:bg-zinc-900" /> Free
         </span>
         <span className="text-zinc-500">
           Click or drag over half-hours to block them. Click or drag down the times on the left (e.g. 8:00 → 9:00) to block them every day, or click a day to block it all.
@@ -292,7 +292,7 @@ export default function Timetable({ onChange }) {
             <select
               name="day"
               defaultValue={classes[editing].day}
-              className="rounded-md border border-zinc-300 bg-white px-2 py-1.5 text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+              className="rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-zinc-900 shadow-sm outline-none transition focus:border-violet-400 focus:ring-2 focus:ring-violet-200 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:ring-violet-900"
             >
               {DAYS.map((name, i) => (
                 <option key={name} value={i}>
@@ -304,7 +304,7 @@ export default function Timetable({ onChange }) {
           <Field name="start" label="Start" type="time" defaultValue={toInputTime(classes[editing].start)} />
           <Field name="end" label="End" type="time" defaultValue={toInputTime(classes[editing].end)} />
           <div className="flex gap-2">
-            <button type="submit" className="rounded-lg bg-zinc-900 px-3 py-1.5 font-medium text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300">
+            <button type="submit" className="btn-primary rounded-lg px-3 py-1.5 font-semibold">
               Save
             </button>
             <button
@@ -325,9 +325,9 @@ export default function Timetable({ onChange }) {
         </form>
       )}
 
-      <div className="overflow-x-auto rounded-xl border border-zinc-200 dark:border-zinc-800">
+      <div className="overflow-x-auto rounded-2xl border border-zinc-200/80 shadow-sm dark:border-zinc-800">
         <div
-          className="grid min-w-[36rem] select-none bg-white dark:bg-zinc-950"
+          className="grid min-w-[36rem] select-none bg-white dark:bg-zinc-900"
           style={{ gridTemplateColumns: `4.5rem repeat(${days.length}, minmax(0, 1fr))`, touchAction: "none" }}
           onPointerMove={onGridPointerMove}
         >
@@ -337,7 +337,7 @@ export default function Timetable({ onChange }) {
               key={d}
               data-keys={slots.map((s) => `${d}-${s}`).join(",")}
               onPointerDown={onPaintStart}
-              className="cursor-pointer border-b border-l border-zinc-200 py-2 text-center text-sm font-semibold hover:bg-zinc-100 dark:border-zinc-800 dark:hover:bg-zinc-900"
+              className="cursor-pointer border-b border-l border-zinc-200 bg-violet-50/70 py-2 text-center text-sm font-semibold text-violet-900 hover:bg-violet-100 dark:border-zinc-800 dark:bg-violet-950/40 dark:text-violet-200 dark:hover:bg-violet-900/50"
               title={`Block/unblock all of ${DAYS[d]}`}
             >
               {DAYS[d]}
@@ -387,7 +387,7 @@ export default function Timetable({ onChange }) {
                     onClick={() => setEditing(i)}
                     onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && setEditing(i)}
                     title="Click to edit"
-                    className={`group absolute inset-x-1 cursor-pointer overflow-hidden rounded-md bg-zinc-400/90 py-1 pl-1.5 pr-6 text-xs leading-tight text-zinc-900 hover:bg-zinc-500/90 dark:bg-zinc-600/90 dark:text-zinc-50 dark:hover:bg-zinc-500/90 ${
+                    className={`group absolute inset-x-1 cursor-pointer overflow-hidden rounded-md border-l-4 py-1 pl-1.5 pr-6 text-xs leading-tight shadow-sm transition hover:brightness-125 ${classColor(c.name)} ${
                       editing === i ? "ring-2 ring-zinc-900 dark:ring-zinc-100" : ""
                     }`}
                     style={{
@@ -407,7 +407,7 @@ export default function Timetable({ onChange }) {
                       }}
                       aria-label={`Delete ${c.name} on ${DAYS[c.day]}`}
                       title="Delete this class"
-                      className="absolute right-0.5 top-0.5 flex h-5 w-5 items-center justify-center rounded text-sm leading-none text-zinc-700 hover:bg-red-600 hover:text-white dark:text-zinc-200"
+                      className="absolute right-0.5 top-0.5 flex h-5 w-5 items-center justify-center rounded text-sm leading-none text-white/70 hover:bg-red-600 hover:text-white"
                     >
                       ×
                     </button>
@@ -424,7 +424,7 @@ export default function Timetable({ onChange }) {
           <h2 className="text-sm font-semibold">Your classes</h2>
           <ul className="flex flex-wrap gap-2">
             {courseNames.map((name) => (
-              <li key={name} className="flex items-center gap-2 rounded-full bg-zinc-200 py-1 pl-3 pr-1 text-sm dark:bg-zinc-800">
+              <li key={name} className="flex items-center gap-2 rounded-full bg-violet-100 py-1 pl-3 pr-1 text-sm font-medium text-violet-800 dark:bg-violet-950 dark:text-violet-200">
                 {name}
                 <button
                   type="button"
@@ -484,6 +484,24 @@ function overlaps(a, b) {
   return a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
 }
 
+// Same course name -> same colour, so a course's meetings are easy to spot across the week.
+const CLASS_COLORS = [
+  "border-sky-400 bg-blue-900 text-white",
+  "border-emerald-400 bg-blue-900 text-white",
+  "border-violet-400 bg-blue-900 text-white",
+  "border-amber-400 bg-blue-900 text-white",
+  "border-teal-400 bg-blue-900 text-white",
+  "border-red-400 bg-blue-900 text-white",
+  "border-indigo-400 bg-blue-900 text-white",
+  "border-orange-400 bg-blue-900 text-white",
+];
+
+function classColor(name) {
+  let hash = 0;
+  for (const ch of name) hash = (hash * 31 + ch.charCodeAt(0)) | 0;
+  return CLASS_COLORS[Math.abs(hash) % CLASS_COLORS.length];
+}
+
 // Solid line under each full hour, dashed under each half hour.
 function slotBorder(s) {
   return (s + SLOT_MINUTES) % 60 === 0
@@ -512,7 +530,7 @@ function Field({ name, label, placeholder, type = "text", defaultValue }) {
         type={type}
         defaultValue={defaultValue}
         placeholder={placeholder}
-        className="w-32 rounded-md border border-zinc-300 bg-white px-2 py-1.5 text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+        className="w-32 rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-zinc-900 shadow-sm outline-none transition focus:border-violet-400 focus:ring-2 focus:ring-violet-200 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:ring-violet-900"
       />
     </label>
   );

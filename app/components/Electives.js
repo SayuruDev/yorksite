@@ -1,104 +1,78 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { DAYS, formatTime } from "@/lib/schedule";
-import { REQUIREMENTS } from "@/lib/requirements";
+import { listings, REQUIREMENTS } from "@/lib/requirements";
 import {
   courseCode,
-  decodeHtml,
   fittingMeets,
   FORMATS,
   likelyNoPrereq,
   makeBusyCheck,
-  pageInfo,
   sectionFormat,
-  parseCoursePage,
   sessionName,
   TERM_GROUPS,
   termGroups,
 } from "@/lib/courses";
 
-const STORAGE_KEY = "electivesite:courses";
 const EMPTY = { sources: [], courses: [] };
 const PAGE_SIZE = 50;
-const MEET_TYPES = { LECT: "Lecture", TUTR: "Tutorial", LAB: "Lab", SEMR: "Seminar", ONLN: "Online", BLEN: "Blended" };
+// Nearly every course is one of these; the rest (0, 1.5, 8, 15...) are labs, placements and theses.
+const CREDIT_OPTIONS = ["3.00", "6.00", "9.00"].map((c) => [c, `${+c} credits`]);
+const MEET_TYPES = {
+  LECT: "Lecture", TUTR: "Tutorial", LAB: "Lab", SEMR: "Seminar", STDO: "Studio", LGCL: "Language class", WKSP: "Workshop",
+  ONLN: "Online", ONCA: "Online (in-person exams)", BLEN: "Blended", HYFX: "HyFlex",
+  PRAC: "Practicum", ISTY: "Independent study", DIRD: "Directed reading", FDEX: "Field experience", INSP: "Placement",
+  THES: "Thesis", FIEL: "Field course", COOP: "Co-op", RESP: "Research project",
+};
+const SECTIONS_PREVIEW = 2; // sections shown before "+ N more"
 
 // busy: { classes, blocked } from the timetable, or null until it has loaded.
 export default function Electives({ busy }) {
-  // Both are { sources: [{ id, session, name, count }], courses }. `bundled` is public/courses.json,
-  // built from the pages in course-pages/; `uploaded` is pages uploaded here, kept in this browser.
-  const [bundled, setBundled] = useState(EMPTY);
-  const [uploaded, setUploaded] = useState(EMPTY);
-  const [loaded, setLoaded] = useState(false);
-  const [message, setMessage] = useState(null);
-  const [reading, setReading] = useState(false);
-  const [search, setSearch] = useState("");
+  // { sources, courses } from public/courses.json, built from the pages in course-pages/.
+  const [data, setData] = useState(EMPTY);
+  // { "FA/MUSI 1530": { prereq: false }, ... } from electives.yorku.dev — only present on this
+  // computer (public/electives-list.json is built from external/ and kept out of git).
+  const [electiveList, setElectiveList] = useState(null);
   const [session, setSession] = useState("");
   const [term, setTerm] = useState("");
   const [subjects, setSubjects] = useState([]); // chosen dept codes, e.g. ["PHIL", "HIST"]
   const [requirement, setRequirement] = useState("");
   const [format, setFormat] = useState("");
-  const [noPrereq, setNoPrereq] = useState(false);
+  const [credits, setCredits] = useState("");
   const [shown, setShown] = useState(PAGE_SIZE);
 
   useEffect(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
-      if (saved?.courses && saved.sources.every((s) => s.id)) setUploaded(saved);
-    } catch {}
-    setLoaded(true);
     fetch("/courses.json")
       .then((res) => (res.ok ? res.json() : EMPTY))
-      .then((json) => json?.courses && setBundled(json))
+      .then((json) => json?.courses && setData(json))
+      .catch(() => {});
+    fetch("/electives-list.json")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => json?.courses && setElectiveList(json.courses))
       .catch(() => {});
   }, []);
 
-  useEffect(() => {
-    if (!loaded) return;
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(uploaded));
-    } catch {
-      setMessage({ type: "error", text: "Your browser ran out of room to remember these courses — they'll work until you reload the page." });
-    }
-  }, [uploaded, loaded]);
-
-  // An uploaded page replaces the bundled copy of the same page.
-  const data = useMemo(() => {
-    const ids = new Set(uploaded.sources.map((s) => s.id));
-    return {
-      sources: [...bundled.sources.filter((s) => !ids.has(s.id)), ...uploaded.sources],
-      courses: [...bundled.courses.filter((c) => !ids.has(c.source)), ...uploaded.courses],
-    };
-  }, [bundled, uploaded]);
-
-  async function onUpload(e) {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    setMessage(null);
-    setReading(true);
-    try {
-      const html = decodeHtml(await file.arrayBuffer());
-      const { id, session } = pageInfo(html, file.name);
-      const courses = parseCoursePage(html).map((c) => ({ ...c, session, source: id }));
-      if (!courses.length) {
-        setMessage({ type: "error", text: `Couldn't find any courses in ${file.name}. Save the faculty's course timetable page with Ctrl+S and upload that .html file.` });
-        return;
+  // The elective list's entry for a course, checking its cross-listings too.
+  const listed = useCallback(
+    (course) => {
+      if (!electiveList) return null;
+      for (const l of listings(course)) {
+        const entry = electiveList[`${l} ${course.number}`];
+        if (entry) return entry;
       }
-      // Uploading the same page again replaces its old courses; other pages are kept.
-      setUploaded((prev) => ({
-        sources: [...prev.sources.filter((s) => s.id !== id), { id, session, name: file.name, count: courses.length }],
-        courses: [...prev.courses.filter((c) => c.source !== id), ...courses],
-      }));
-      setMessage({ type: "ok", text: `Loaded ${courses.length} courses (${sessionName(session)}) from ${file.name}.` });
-      setShown(PAGE_SIZE);
-    } catch (err) {
-      console.error(err);
-      setMessage({ type: "error", text: `Couldn't read ${file.name}.` });
-    } finally {
-      setReading(false);
-    }
-  }
+      return null;
+    },
+    [electiveList],
+  );
+
+  const requirements = useMemo(
+    () =>
+      electiveList
+        ? [{ id: "electives", label: "Electives", short: "Elective", matches: (c) => Boolean(listed(c)) }, ...REQUIREMENTS]
+        : REQUIREMENTS,
+    [electiveList, listed],
+  );
 
   const sessions = useMemo(() => [...new Set(data.courses.map((c) => c.session))].sort(), [data]);
   const terms = useMemo(() => {
@@ -110,16 +84,18 @@ export default function Electives({ busy }) {
   const results = useMemo(() => {
     if (!busy) return [];
     const isBusy = makeBusyCheck(busy);
-    const q = search.trim().toLowerCase();
-    const req = REQUIREMENTS.find((r) => r.id === requirement);
+    const req = requirements.find((r) => r.id === requirement);
     const out = [];
     for (const course of data.courses) {
       if (session && course.session !== session) continue;
       if (term && !termGroups(course.term).includes(term)) continue;
       if (subjects.length && !subjects.includes(course.dept)) continue;
       if (req && !req.matches(course)) continue;
-      if (noPrereq && !likelyNoPrereq(course)) continue;
-      if (q && !`${courseCode(course)} ${course.dept}${course.number} ${course.title}`.toLowerCase().includes(q)) continue;
+      if (credits && course.credits !== credits) continue;
+      // Only courses anyone can take: the elective list knows from the course description;
+      // otherwise guess from the level (1000-level rarely has prerequisites).
+      const entry = listed(course);
+      if (entry ? entry.prereq : !likelyNoPrereq(course)) continue;
       const sections = [];
       for (const section of course.sections) {
         if (format && sectionFormat(section) !== format) continue;
@@ -130,63 +106,21 @@ export default function Electives({ busy }) {
       if (sections.length) out.push({ course, sections });
     }
     return out;
-  }, [busy, data, session, term, subjects, requirement, format, noPrereq, search]);
+  }, [busy, data, session, term, subjects, requirement, requirements, listed, format, credits]);
 
   const hasSchedule = busy && (busy.classes.length || busy.blocked.length);
   // Thousands of courses fit an empty-ish schedule; only list them once the search is narrowed.
-  const narrowed = Boolean(search.trim() || subjects.length || requirement || noPrereq);
+  const narrowed = Boolean(subjects.length || requirement);
 
   return (
     <section className="flex flex-col gap-4">
-      <div className="flex flex-col gap-3 rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-950">
-        <div className="flex flex-wrap items-center gap-3">
-          <h2 className="mr-auto text-lg font-semibold">Electives that fit</h2>
-          <label
-            className={`rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300 ${
-              reading ? "pointer-events-none opacity-60" : "cursor-pointer"
-            }`}
-          >
-            {reading ? "Reading courses…" : "Upload course page"}
-            <input type="file" accept=".html,.htm,text/html" className="sr-only" disabled={reading} onChange={onUpload} />
-          </label>
-          <button
-            type="button"
-            onClick={() => setUploaded(EMPTY)}
-            disabled={!uploaded.courses.length}
-            className="rounded-lg border border-zinc-300 px-3 py-2 text-sm hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-700 dark:hover:bg-zinc-900"
-          >
-            Clear uploads
-          </button>
-        </div>
-        {message && (
-          <p className={`text-sm ${message.type === "error" ? "text-red-600 dark:text-red-400" : "text-emerald-700 dark:text-emerald-400"}`}>
-            {message.text}
-          </p>
-        )}
-        {data.sources.length > 0 ? (
-          <p className="text-sm text-zinc-600 dark:text-zinc-400">
-            Loaded {data.sources.length} page{data.sources.length === 1 ? "" : "s"}: {data.sources.map((s) => `${s.name} (${sessionName(s.session)}, ${s.count} courses)`).join(", ")}.
-          </p>
-        ) : (
-          <p className="text-sm text-zinc-600 dark:text-zinc-400">
-            Open a faculty&apos;s page under &ldquo;View Active Course Timetables by Faculty&rdquo;, press <strong>Ctrl+S</strong> to save it, and put the
-            .html file in the project&apos;s <code>course-pages</code> folder (loaded automatically when the site starts) — or upload it here.
-          </p>
-        )}
-      </div>
-
       {data.courses.length > 0 && (
         <>
           <div className="flex flex-wrap items-end gap-3 text-sm">
-            <label className="flex flex-col gap-1">
-              <span className="text-xs text-zinc-600 dark:text-zinc-400">Search</span>
-              <input
-                value={search}
-                onChange={(e) => (setSearch(e.target.value), setShown(PAGE_SIZE))}
-                placeholder="e.g. PHIL or psychology"
-                className="w-56 rounded-md border border-zinc-300 bg-white px-2 py-1.5 text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
-              />
-            </label>
+            <SubjectPicker
+              options={allSubjects.filter((d) => !subjects.includes(d))}
+              onPick={(d) => (setSubjects((prev) => [...prev, d]), setShown(PAGE_SIZE))}
+            />
             {sessions.length > 1 && (
               <Select
                 label="Session"
@@ -200,46 +134,26 @@ export default function Electives({ busy }) {
               label="Counts toward"
               value={requirement}
               onChange={(v) => (setRequirement(v), setShown(PAGE_SIZE))}
-              options={REQUIREMENTS.map((r) => [r.id, r.label])}
+              options={requirements.map((r) => [r.id, r.label])}
             />
-            <label className="flex flex-col gap-1">
-              <span className="text-xs text-zinc-600 dark:text-zinc-400">Subjects</span>
-              <select
-                value=""
-                onChange={(e) => (setSubjects((prev) => [...prev, e.target.value]), setShown(PAGE_SIZE))}
-                className="rounded-md border border-zinc-300 bg-white px-2 py-1.5 text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
-              >
-                <option value="" disabled>
-                  Add a subject…
-                </option>
-                {allSubjects
-                  .filter((d) => !subjects.includes(d))
-                  .map((d) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
-                  ))}
-              </select>
-            </label>
             <Select label="Format" value={format} onChange={(v) => (setFormat(v), setShown(PAGE_SIZE))} options={FORMATS} />
-            <label
-              className="flex items-center gap-2 pb-2 text-zinc-600 dark:text-zinc-400"
-              title="York's timetable doesn't list prerequisites, so this shows first-year (1000-level) courses, which rarely have any. Check the course description before enrolling."
-            >
-              <input type="checkbox" checked={noPrereq} onChange={(e) => (setNoPrereq(e.target.checked), setShown(PAGE_SIZE))} />
-              No prerequisites (1000-level)
-            </label>
+            <Select
+              label="Credits"
+              value={credits}
+              onChange={(v) => (setCredits(v), setShown(PAGE_SIZE))}
+              options={CREDIT_OPTIONS}
+            />
           </div>
 
           {subjects.length > 0 && (
             <ul className="flex flex-wrap items-center gap-2">
               {subjects.map((d) => (
-                <li key={d} className="flex items-center gap-1 rounded-full bg-zinc-200 py-1 pl-3 pr-1 text-sm dark:bg-zinc-800">
+                <li key={d} className="flex items-center gap-1 rounded-full bg-violet-100 py-1 pl-3 pr-1 text-sm font-medium text-violet-800 dark:bg-violet-950 dark:text-violet-200">
                   {d}
                   <button
                     type="button"
                     onClick={() => (setSubjects((prev) => prev.filter((x) => x !== d)), setShown(PAGE_SIZE))}
-                    className="rounded-full px-2 text-zinc-500 hover:bg-zinc-300 hover:text-zinc-900 dark:hover:bg-zinc-700 dark:hover:text-zinc-100"
+                    className="rounded-full px-2 text-violet-500 hover:bg-violet-200 hover:text-violet-900 dark:hover:bg-violet-900 dark:hover:text-violet-100"
                     aria-label={`Remove ${d}`}
                   >
                     ×
@@ -261,43 +175,24 @@ export default function Electives({ busy }) {
           <p className="text-sm text-zinc-600 dark:text-zinc-400">
             {results.length} course{results.length === 1 ? "" : "s"} fit{results.length === 1 ? "s" : ""} your schedule
             {!hasSchedule && " (you haven't added any classes or blocked times yet, so everything fits)"}.
-            {" "}Tip: pick the term your timetable is for — a Winter course can&apos;t clash with a Fall class.
+            {" "}Courses with prerequisites are hidden. For courses on the electives list that comes from their descriptions; for the rest it&apos;s a guess (1000-level only), so check the description before enrolling.
           </p>
 
           {!narrowed && results.length > 0 && (
-            <p className="rounded-xl border border-dashed border-zinc-300 p-6 text-center text-sm text-zinc-600 dark:border-zinc-700 dark:text-zinc-400">
-              Pick a subject or requirement, or search for a course, to see the ones that fit.
+            <p className="rounded-2xl border border-dashed border-violet-200 bg-violet-50/50 p-6 text-center text-sm text-violet-900/70 dark:border-violet-900 dark:bg-violet-950/30 dark:border-zinc-700 dark:text-zinc-400">
+              Add a subject or pick a requirement to see the courses that fit.
             </p>
           )}
 
-          {narrowed && <ul className="flex flex-col gap-3">
+          {narrowed && <ul className="grid gap-3 md:grid-cols-2">
             {results.slice(0, shown).map(({ course, sections }, i) => (
-              <li
+              <CourseCard
                 key={`${course.source}|${courseCode(course)}|${course.term}|${i}`}
-                className="rounded-xl border border-zinc-200 bg-white p-4 text-sm dark:border-zinc-800 dark:bg-zinc-950"
-              >
-                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                  <span className="font-semibold">{courseCode(course)}</span>
-                  <span>{course.title}</span>
-                  <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-xs text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
-                    {sessions.length > 1 && `${sessionName(course.session)} · `}
-                    {termLabel(course.term)}
-                  </span>
-                  {REQUIREMENTS.filter((r) => r.matches(course)).map((r) => (
-                    <span key={r.id} className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
-                      {r.short}
-                    </span>
-                  ))}
-                </div>
-                <ul className="mt-2 flex flex-col gap-1 text-zinc-700 dark:text-zinc-300">
-                  {sections.map((s, j) => (
-                    <li key={j}>
-                      <span className="font-medium">Section {s.section}</span>
-                      {s.lang && s.lang !== "EN" ? ` (${s.lang})` : ""}: {describeMeets(s.meets)}
-                    </li>
-                  ))}
-                </ul>
-              </li>
+                course={course}
+                sections={sections}
+                sessionLabel={!session && sessions.length > 1 ? sessionName(course.session) : null}
+                tags={requirements.filter((r) => r.id !== requirement && r.matches(course))}
+              />
             ))}
           </ul>}
           {narrowed && results.length > shown && (
@@ -321,26 +216,211 @@ function termLabel(term) {
   return TERM_GROUPS.find(([id]) => id === groups[0])?.[1] ?? term;
 }
 
-// "Lecture Wed 10:30am–12:20pm · Tutorial Wed 12:30pm–2:20pm (or 2 other times)"
-function describeMeets(meets) {
+// Colour accents per faculty (full class names so Tailwind keeps them).
+const FACULTY_STYLES = {
+  AP: { stripe: "border-l-violet-500", code: "text-violet-700 dark:text-violet-300" },
+  FA: { stripe: "border-l-rose-500", code: "text-rose-700 dark:text-rose-300" },
+  SC: { stripe: "border-l-emerald-500", code: "text-emerald-700 dark:text-emerald-300" },
+  LE: { stripe: "border-l-orange-500", code: "text-orange-700 dark:text-orange-300" },
+  HH: { stripe: "border-l-teal-500", code: "text-teal-700 dark:text-teal-300" },
+  GL: { stripe: "border-l-fuchsia-500", code: "text-fuchsia-700 dark:text-fuchsia-300" },
+  EU: { stripe: "border-l-lime-500", code: "text-lime-700 dark:text-lime-300" },
+  SB: { stripe: "border-l-amber-500", code: "text-amber-700 dark:text-amber-300" },
+  ED: { stripe: "border-l-cyan-500", code: "text-cyan-700 dark:text-cyan-300" },
+};
+const DEFAULT_FACULTY_STYLE = { stripe: "border-l-zinc-400", code: "text-zinc-700 dark:text-zinc-300" };
+
+const TAG_STYLES = {
+  electives: "bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300",
+  "bsc-non-science": "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300",
+  easy: "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300",
+};
+
+// Term pill colours: fall amber, winter blue, full year violet, summer green.
+const TERM_STYLES = {
+  fall: "bg-amber-500/15 text-amber-300 ring-amber-500/30",
+  winter: "bg-sky-500/15 text-sky-300 ring-sky-500/30",
+  year: "bg-violet-500/15 text-violet-300 ring-violet-500/30",
+  summer: "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30",
+};
+const DOT_STYLES = { "in-person": "bg-zinc-400", online: "bg-sky-400", blended: "bg-violet-400", other: "bg-amber-400" };
+
+function termStyle(term) {
+  const groups = termGroups(term);
+  if (groups.length === 2) return TERM_STYLES.year;
+  if (groups[0] === "fall") return TERM_STYLES.fall;
+  if (groups[0] === "winter") return TERM_STYLES.winter;
+  return TERM_STYLES.summer;
+}
+
+function CourseCard({ course, sections, sessionLabel, tags }) {
+  const style = FACULTY_STYLES[course.fac] ?? DEFAULT_FACULTY_STYLE;
+  const [expanded, setExpanded] = useState(false);
+  const hidden = sections.length - SECTIONS_PREVIEW;
+  const visible = expanded || hidden <= 0 ? sections : sections.slice(0, SECTIONS_PREVIEW);
+  return (
+    <li
+      className={`flex flex-col rounded-2xl border border-l-4 border-zinc-800 bg-zinc-900/80 shadow-lg shadow-black/20 transition hover:-translate-y-0.5 hover:border-zinc-700 hover:bg-zinc-900 ${style.stripe}`}
+    >
+      <div className="flex flex-col gap-1.5 p-4 pb-3">
+        <div className="flex items-center gap-2">
+          <span className={`font-mono text-xs font-semibold tracking-tight ${style.code}`}>
+            {course.fac}/{course.dept} {course.number}
+          </span>
+          <span className={`ml-auto shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ${termStyle(course.term)}`}>
+            {sessionLabel ? `${sessionLabel} · ` : ""}
+            {termLabel(course.term)}
+          </span>
+        </div>
+        <h3 className="text-[15px] font-semibold leading-snug text-zinc-50">{course.title}</h3>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-zinc-400">
+          <span>{+course.credits} credits</span>
+          <span className="text-zinc-600">•</span>
+          <span>
+            {sections.length} section{sections.length === 1 ? "" : "s"} fit
+          </span>
+          {tags.map((r) => (
+            <span key={r.id} className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${TAG_STYLES[r.id] ?? TAG_STYLES.electives}`}>
+              {r.short}
+            </span>
+          ))}
+        </div>
+      </div>
+
+      <ul className="flex flex-col gap-2 border-t border-zinc-800 px-4 py-3">
+        {visible.map((sec, j) => (
+          <li key={j} className="flex gap-3">
+            <span className="flex h-6 min-w-6 shrink-0 items-center justify-center rounded-md bg-zinc-800 px-1.5 text-xs font-bold text-zinc-100">
+              {sec.section}
+            </span>
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              {meetGroups(sec.meets).map((g) => (
+                <div key={g.type} className="flex flex-wrap items-baseline justify-between gap-x-3 text-xs leading-6">
+                  <span className="flex items-center gap-1.5 text-zinc-300">
+                    <span className={`h-1.5 w-1.5 rounded-full ${DOT_STYLES[g.format]}`} />
+                    {g.name}
+                    {sec.lang && sec.lang !== "EN" && <span className="text-zinc-500">({sec.lang})</span>}
+                  </span>
+                  <span className="font-mono text-zinc-100">
+                    {g.time}
+                    {g.others > 0 && <span className="ml-1.5 font-sans text-zinc-500">+{g.others} option{g.others === 1 ? "" : "s"}</span>}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </li>
+        ))}
+      </ul>
+
+      {hidden > 0 && (
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
+          className="mt-auto flex items-center justify-center gap-1.5 rounded-b-2xl border-t border-zinc-800 py-2 text-xs font-semibold text-violet-300 transition hover:bg-violet-500/10"
+        >
+          <span className="flex h-4 w-4 items-center justify-center rounded border border-violet-400/60 text-[11px] leading-none">
+            {expanded ? "−" : "+"}
+          </span>
+          {expanded ? "Show less" : `${hidden} more section${hidden === 1 ? "" : "s"}`}
+        </button>
+      )}
+    </li>
+  );
+}
+
+// One entry per kind of meeting (lecture, tutorial...), showing the first free option.
+function meetGroups(meets) {
   const byType = new Map();
   for (const m of meets) {
     if (!byType.has(m.type)) byType.set(m.type, []);
     byType.get(m.type).push(m);
   }
-  return [...byType.entries()]
-    .map(([type, options]) => {
-      const name = MEET_TYPES[type] ?? type;
-      const others = options.length > 1 ? ` (or ${options.length - 1} other time${options.length > 2 ? "s" : ""})` : "";
-      return `${name} ${describeSlots(options[0].slots)}${others}`;
-    })
-    .join(" · ");
+  return [...byType.entries()].map(([type, options]) => ({
+    type,
+    name: MEET_TYPES[type] ?? type,
+    format: sectionFormat({ meets: options }) ?? "other",
+    time: describeSlots(options[0].slots),
+    others: options.length - 1,
+  }));
 }
 
 function describeSlots(slots) {
   const timed = slots.filter((s) => s.day !== null);
-  if (!timed.length) return "— no set time";
+  if (!timed.length) return "no set time";
   return timed.map((s) => `${DAYS[s.day]} ${formatTime(s.start)}–${formatTime(s.end)}`).join(", ");
+}
+
+// Type to filter subject codes ("ph" -> PHIL, PHYS...); click one or press Enter to add it.
+function SubjectPicker({ options, onPick }) {
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const q = query.trim().toUpperCase();
+  const matches = q ? [...options.filter((d) => d.startsWith(q)), ...options.filter((d) => !d.startsWith(q) && d.includes(q))] : options;
+
+  function pick(d) {
+    onPick(d);
+    setQuery("");
+    setActive(0);
+  }
+
+  function onKeyDown(e) {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setOpen(true);
+      setActive((i) => Math.min(i + 1, matches.length - 1));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActive((i) => Math.max(i - 1, 0));
+    } else if (e.key === "Enter" && open && matches[active]) {
+      e.preventDefault();
+      pick(matches[active]);
+    } else if (e.key === "Escape") {
+      setOpen(false);
+    }
+  }
+
+  return (
+    <label className="relative flex flex-col gap-1">
+      <span className="text-xs text-zinc-600 dark:text-zinc-400">Subjects</span>
+      <input
+        value={query}
+        onChange={(e) => (setQuery(e.target.value), setActive(0), setOpen(true))}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setOpen(false)}
+        onKeyDown={onKeyDown}
+        placeholder="Search subjects, e.g. PHIL"
+        role="combobox"
+        aria-expanded={open}
+        aria-autocomplete="list"
+        className="w-56 rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-zinc-900 shadow-sm outline-none transition focus:border-violet-400 focus:ring-2 focus:ring-violet-200 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:ring-violet-900"
+      />
+      {open && (
+        <ul
+          role="listbox"
+          className="absolute top-full z-10 mt-1 max-h-64 w-56 overflow-y-auto rounded-md border border-zinc-300 bg-white py-1 shadow-lg dark:border-zinc-700 dark:bg-zinc-900"
+        >
+          {matches.length ? (
+            matches.map((d, i) => (
+              <li
+                key={d}
+                role="option"
+                aria-selected={i === active}
+                onMouseDown={(e) => (e.preventDefault(), pick(d))}
+                onMouseEnter={() => setActive(i)}
+                className={`cursor-pointer px-3 py-1 ${i === active ? "bg-zinc-100 dark:bg-zinc-800" : ""}`}
+              >
+                {d}
+              </li>
+            ))
+          ) : (
+            <li className="px-3 py-1 text-zinc-500">No matching subject</li>
+          )}
+        </ul>
+      )}
+    </label>
+  );
 }
 
 function Select({ label, value, onChange, options }) {
@@ -350,7 +430,7 @@ function Select({ label, value, onChange, options }) {
       <select
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="rounded-md border border-zinc-300 bg-white px-2 py-1.5 text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+        className="rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-zinc-900 shadow-sm outline-none transition focus:border-violet-400 focus:ring-2 focus:ring-violet-200 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:ring-violet-900"
       >
         <option value="">All</option>
         {options.map(([v, text]) => (

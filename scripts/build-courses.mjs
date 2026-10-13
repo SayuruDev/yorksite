@@ -1,7 +1,7 @@
 // Turns every course timetable page saved in course-pages/ (Ctrl+S in the browser) into
 // public/courses.json, which the site loads on its own.
 // Runs automatically before `npm run dev` and `npm run build`; run `npm run courses` by hand too.
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { decodeHtml, pageInfo, parseCoursePage, sessionName } from "../lib/courses.js";
 
@@ -31,3 +31,20 @@ for (const name of files) {
 mkdirSync(join(root, "public"), { recursive: true });
 writeFileSync(outFile, JSON.stringify({ sources, courses }));
 console.log(`courses: wrote public/courses.json with ${courses.length} courses from ${sources.length} page(s)`);
+
+// Elective list from electives.yorku.dev (external/, not in git): which courses they list and
+// whether each one's description has a prerequisite. Written to public/electives-list.json,
+// also kept out of git, so their data stays on this computer.
+const externalFile = join(root, "external", "electives-yorku-dev.json");
+if (existsSync(externalFile)) {
+  const external = JSON.parse(readFileSync(externalFile, "utf8"));
+  const list = {};
+  for (const c of external.courses) list[c.code] = { prereq: hasPrereq(c.description ?? "") };
+  writeFileSync(join(root, "public", "electives-list.json"), JSON.stringify({ generatedAt: external.generatedAt, courses: list }));
+  console.log(`courses: wrote public/electives-list.json with ${Object.keys(list).length} electives from electives.yorku.dev`);
+}
+
+function hasPrereq(description) {
+  const m = description.match(/Pre-?requisites?\s*:\s*([^.]*)/i);
+  return Boolean(m && !/^\s*none\b/i.test(m[1]));
+}
