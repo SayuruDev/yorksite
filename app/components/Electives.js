@@ -2,12 +2,25 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { DAYS, formatTime } from "@/lib/schedule";
-import { courseCode, decodeHtml, fittingMeets, makeBusyCheck, pageInfo, parseCoursePage, sessionName } from "@/lib/courses";
+import { REQUIREMENTS } from "@/lib/requirements";
+import {
+  courseCode,
+  decodeHtml,
+  fittingMeets,
+  FORMATS,
+  likelyNoPrereq,
+  makeBusyCheck,
+  pageInfo,
+  sectionFormat,
+  parseCoursePage,
+  sessionName,
+  TERM_GROUPS,
+  termGroups,
+} from "@/lib/courses";
 
 const STORAGE_KEY = "electivesite:courses";
 const EMPTY = { sources: [], courses: [] };
 const PAGE_SIZE = 50;
-const TERMS = { F: "Fall", W: "Winter", Y: "Full year" };
 const MEET_TYPES = { LECT: "Lecture", TUTR: "Tutorial", LAB: "Lab", SEMR: "Seminar", ONLN: "Online", BLEN: "Blended" };
 
 // busy: { classes, blocked } from the timetable, or null until it has loaded.
@@ -22,8 +35,10 @@ export default function Electives({ busy }) {
   const [search, setSearch] = useState("");
   const [session, setSession] = useState("");
   const [term, setTerm] = useState("");
-  const [dept, setDept] = useState("");
-  const [includeOnline, setIncludeOnline] = useState(true);
+  const [subjects, setSubjects] = useState([]); // chosen dept codes, e.g. ["PHIL", "HIST"]
+  const [requirement, setRequirement] = useState("");
+  const [format, setFormat] = useState("");
+  const [noPrereq, setNoPrereq] = useState(false);
   const [shown, setShown] = useState(PAGE_SIZE);
 
   useEffect(() => {
@@ -86,35 +101,40 @@ export default function Electives({ busy }) {
   }
 
   const sessions = useMemo(() => [...new Set(data.courses.map((c) => c.session))].sort(), [data]);
-  const terms = useMemo(
-    () => [...new Set(data.courses.filter((c) => !session || c.session === session).map((c) => c.term))].sort(),
-    [data, session],
-  );
-  const depts = useMemo(() => [...new Set(data.courses.map((c) => c.dept))].sort(), [data]);
+  const terms = useMemo(() => {
+    const present = new Set(data.courses.filter((c) => !session || c.session === session).flatMap((c) => termGroups(c.term)));
+    return TERM_GROUPS.filter(([id]) => present.has(id));
+  }, [data, session]);
+  const allSubjects = useMemo(() => [...new Set(data.courses.map((c) => c.dept))].sort(), [data]);
 
   const results = useMemo(() => {
     if (!busy) return [];
     const isBusy = makeBusyCheck(busy);
     const q = search.trim().toLowerCase();
+    const req = REQUIREMENTS.find((r) => r.id === requirement);
     const out = [];
     for (const course of data.courses) {
       if (session && course.session !== session) continue;
-      if (term && course.term !== term) continue;
-      if (dept && course.dept !== dept) continue;
+      if (term && !termGroups(course.term).includes(term)) continue;
+      if (subjects.length && !subjects.includes(course.dept)) continue;
+      if (req && !req.matches(course)) continue;
+      if (noPrereq && !likelyNoPrereq(course)) continue;
       if (q && !`${courseCode(course)} ${course.dept}${course.number} ${course.title}`.toLowerCase().includes(q)) continue;
       const sections = [];
       for (const section of course.sections) {
+        if (format && sectionFormat(section) !== format) continue;
         const meets = fittingMeets(section, isBusy);
         if (!meets) continue;
-        if (!includeOnline && meets.every((m) => m.slots.every((s) => s.day === null))) continue;
         sections.push({ ...section, meets });
       }
       if (sections.length) out.push({ course, sections });
     }
     return out;
-  }, [busy, data, session, term, dept, search, includeOnline]);
+  }, [busy, data, session, term, subjects, requirement, format, noPrereq, search]);
 
   const hasSchedule = busy && (busy.classes.length || busy.blocked.length);
+  // Thousands of courses fit an empty-ish schedule; only list them once the search is narrowed.
+  const narrowed = Boolean(search.trim() || subjects.length || requirement || noPrereq);
 
   return (
     <section className="flex flex-col gap-4">
@@ -175,13 +195,68 @@ export default function Electives({ busy }) {
                 options={sessions.map((s) => [s, sessionName(s)])}
               />
             )}
-            <Select label="Term" value={term} onChange={(v) => (setTerm(v), setShown(PAGE_SIZE))} options={terms.map((t) => [t, TERMS[t] ?? t])} />
-            <Select label="Subject" value={dept} onChange={(v) => (setDept(v), setShown(PAGE_SIZE))} options={depts.map((d) => [d, d])} />
-            <label className="flex items-center gap-2 pb-2 text-zinc-600 dark:text-zinc-400">
-              <input type="checkbox" checked={includeOnline} onChange={(e) => setIncludeOnline(e.target.checked)} />
-              Include online / no set time
+            <Select label="Term" value={term} onChange={(v) => (setTerm(v), setShown(PAGE_SIZE))} options={terms} />
+            <Select
+              label="Counts toward"
+              value={requirement}
+              onChange={(v) => (setRequirement(v), setShown(PAGE_SIZE))}
+              options={REQUIREMENTS.map((r) => [r.id, r.label])}
+            />
+            <label className="flex flex-col gap-1">
+              <span className="text-xs text-zinc-600 dark:text-zinc-400">Subjects</span>
+              <select
+                value=""
+                onChange={(e) => (setSubjects((prev) => [...prev, e.target.value]), setShown(PAGE_SIZE))}
+                className="rounded-md border border-zinc-300 bg-white px-2 py-1.5 text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+              >
+                <option value="" disabled>
+                  Add a subject…
+                </option>
+                {allSubjects
+                  .filter((d) => !subjects.includes(d))
+                  .map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <Select label="Format" value={format} onChange={(v) => (setFormat(v), setShown(PAGE_SIZE))} options={FORMATS} />
+            <label
+              className="flex items-center gap-2 pb-2 text-zinc-600 dark:text-zinc-400"
+              title="York's timetable doesn't list prerequisites, so this shows first-year (1000-level) courses, which rarely have any. Check the course description before enrolling."
+            >
+              <input type="checkbox" checked={noPrereq} onChange={(e) => (setNoPrereq(e.target.checked), setShown(PAGE_SIZE))} />
+              No prerequisites (1000-level)
             </label>
           </div>
+
+          {subjects.length > 0 && (
+            <ul className="flex flex-wrap items-center gap-2">
+              {subjects.map((d) => (
+                <li key={d} className="flex items-center gap-1 rounded-full bg-zinc-200 py-1 pl-3 pr-1 text-sm dark:bg-zinc-800">
+                  {d}
+                  <button
+                    type="button"
+                    onClick={() => (setSubjects((prev) => prev.filter((x) => x !== d)), setShown(PAGE_SIZE))}
+                    className="rounded-full px-2 text-zinc-500 hover:bg-zinc-300 hover:text-zinc-900 dark:hover:bg-zinc-700 dark:hover:text-zinc-100"
+                    aria-label={`Remove ${d}`}
+                  >
+                    ×
+                  </button>
+                </li>
+              ))}
+              <li>
+                <button
+                  type="button"
+                  onClick={() => (setSubjects([]), setShown(PAGE_SIZE))}
+                  className="text-sm text-zinc-500 underline hover:text-zinc-900 dark:hover:text-zinc-100"
+                >
+                  Clear subjects
+                </button>
+              </li>
+            </ul>
+          )}
 
           <p className="text-sm text-zinc-600 dark:text-zinc-400">
             {results.length} course{results.length === 1 ? "" : "s"} fit{results.length === 1 ? "s" : ""} your schedule
@@ -189,7 +264,13 @@ export default function Electives({ busy }) {
             {" "}Tip: pick the term your timetable is for — a Winter course can&apos;t clash with a Fall class.
           </p>
 
-          <ul className="flex flex-col gap-3">
+          {!narrowed && results.length > 0 && (
+            <p className="rounded-xl border border-dashed border-zinc-300 p-6 text-center text-sm text-zinc-600 dark:border-zinc-700 dark:text-zinc-400">
+              Pick a subject or requirement, or search for a course, to see the ones that fit.
+            </p>
+          )}
+
+          {narrowed && <ul className="flex flex-col gap-3">
             {results.slice(0, shown).map(({ course, sections }, i) => (
               <li
                 key={`${course.source}|${courseCode(course)}|${course.term}|${i}`}
@@ -200,8 +281,13 @@ export default function Electives({ busy }) {
                   <span>{course.title}</span>
                   <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-xs text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
                     {sessions.length > 1 && `${sessionName(course.session)} · `}
-                    {TERMS[course.term] ?? course.term}
+                    {termLabel(course.term)}
                   </span>
+                  {REQUIREMENTS.filter((r) => r.matches(course)).map((r) => (
+                    <span key={r.id} className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+                      {r.short}
+                    </span>
+                  ))}
                 </div>
                 <ul className="mt-2 flex flex-col gap-1 text-zinc-700 dark:text-zinc-300">
                   {sections.map((s, j) => (
@@ -213,8 +299,8 @@ export default function Electives({ busy }) {
                 </ul>
               </li>
             ))}
-          </ul>
-          {results.length > shown && (
+          </ul>}
+          {narrowed && results.length > shown && (
             <button
               type="button"
               onClick={() => setShown((n) => n + PAGE_SIZE)}
@@ -227,6 +313,12 @@ export default function Electives({ busy }) {
       )}
     </section>
   );
+}
+
+function termLabel(term) {
+  const groups = termGroups(term);
+  if (term === "Y") return "Full year";
+  return TERM_GROUPS.find(([id]) => id === groups[0])?.[1] ?? term;
 }
 
 // "Lecture Wed 10:30am–12:20pm · Tutorial Wed 12:30pm–2:20pm (or 2 other times)"
